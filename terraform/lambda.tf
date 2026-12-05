@@ -1,11 +1,13 @@
 # PyNaCl (Ed25519 signature verification for Discord interactions) has no pure-Python
 # option we want to hand-roll, and Lambda's runtime doesn't bundle it - so vendor it in
 # directly rather than depending on a third-party Lambda Layer of uncertain regional
-# availability. Re-runs only when requirements.txt changes. Targets the aarch64 wheel
-# to match this Lambda's arm64 architecture (same as the ECS task).
+# availability. Re-runs when requirements.txt or the Python version changes - cffi's C
+# extension is built per CPython minor version, so a runtime bump has to re-vendor it.
+# Targets the aarch64 wheel to match this Lambda's arm64 architecture (same as the ECS task).
 resource "null_resource" "lambda_dependencies" {
   triggers = {
     requirements_hash = filesha256("${path.module}/lambda/requirements.txt")
+    python_version    = local.lambda_python_version
   }
 
   provisioner "local-exec" {
@@ -14,8 +16,8 @@ resource "null_resource" "lambda_dependencies" {
         --target ${path.module}/lambda \
         --platform manylinux2014_aarch64 \
         --implementation cp \
-        --python-version 3.12 \
-        --abi cp312 \
+        --python-version ${local.lambda_python_version} \
+        --abi cp${replace(local.lambda_python_version, ".", "")} \
         --only-binary=:all: \
         --upgrade -q
     EOT
@@ -44,7 +46,7 @@ resource "aws_lambda_function" "foundry" {
   source_code_hash = data.archive_file.lambda.output_base64sha256
 
   handler = "manager.lambda_handler"
-  runtime = "python3.12"
+  runtime = "python${local.lambda_python_version}"
   # Lambda CPU scales with memory. 1024MB allocates significantly more CPU to
   # speed up boto3 client initialization and async dispatch execution.
   memory_size = 1024
